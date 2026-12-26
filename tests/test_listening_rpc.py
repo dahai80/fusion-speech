@@ -25,7 +25,7 @@ async def test_start_stop_listening_rpc_with_fake_mic():
         def __init__(self, **kw):
             self.active = False
 
-        def start(self):
+        def start(self, epoch_id=None):
             self.active = True
 
         def stop(self):
@@ -37,7 +37,7 @@ async def test_start_stop_listening_rpc_with_fake_mic():
     async def transcribe(cfg, wav, **kw):
         return {"text": "x", "language": "en"}
 
-    async def fake_start():
+    async def fake_start(epoch_id=None):
         ring = RingBuffer(16000 * 10)
 
         def fact(**kw):

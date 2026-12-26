@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: engineer
 status: draft
-version: 0.1.10
+version: 0.1.11
 updated: 2026-12-26
 owner: "@dahai"
 source_of_truth:
@@ -23,6 +23,26 @@ milestone-by-milestone history (M1-M7, hardening passes) lives in README.md
 Keep-a-Changelog format.
 
 ## [Unreleased]
+
+## [0.1.11] - 2026-12-26
+
+### Added
+- Full-duplex Phase 1 for the osagent duplex loop (closes #16), all
+  interface-compatible additions:
+  - Interim ASR hypotheses: `speech.asr_partial {text, stability, part_seq,
+    ts_ms, epoch_id?}` while the user speaks. Opt-in via
+    `FUSION_SPEECH_ASR_INTERIM_MS` (0 = off) — the fusion-mlx delegated
+    endpoint is batch-only, so each partial re-transcribes the open segment.
+  - Epoch tagging: `epoch_id` (u64) accepted by `speech.speak`,
+    `speech.stop_tts`, `speech.start_listening`, and the WebSocket
+    speak/tts_cancel frames; echoed on ASR/TTS events. Cancellation is
+    epoch-scoped — a late cancel for an older epoch cannot kill audio of a
+    newer epoch (`{stopped: false, epoch_mismatch: true}`).
+  - Played-offset reconciliation: `speech.stop_tts` / tts_cancel now report
+    `{played_ms, played_char_offset}` so the caller can truncate the
+    assistant's spoken history. `played_ms` is exact (frames written to the
+    output stream); `played_char_offset` is estimated at
+    `FUSION_SPEECH_TTS_CHARS_PER_SEC` (default 14.0).
 
 ## [0.1.10] - 2026-12-26
 

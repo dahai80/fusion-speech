@@ -153,7 +153,7 @@ async def test_speak_concurrent_with_wake():
 
     speak_done = asyncio.Event()
 
-    async def fake_play(text, voice="", model="", *, synthesize=None, stream_factory=None):
+    async def fake_play(text, voice="", model="", *, synthesize=None, stream_factory=None, epoch_id=None):
         await asyncio.sleep(0.05)
         speak_done.set()
         return {"played": True}
@@ -254,7 +254,7 @@ async def test_concurrent_start_stop_listening():
         def active(self):
             return self._active
 
-        async def start(self):
+        async def start(self, epoch_id=None):
             self._active = True
             return {"listening": True}
 

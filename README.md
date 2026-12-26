@@ -159,13 +159,19 @@ JSON-RPC 2.0 over UDS, newline-delimited. Peer UID verified (fail-closed).
 | `speech.stop_listening` | `{}` | `{listening: false, segments: <int>}` |
 | `speech.set_hotwords` | `{hotwords: [...]}` | `{hotwords: [...]}` — register wake words (pretrained names only; unknown dropped) |
 | `speech.wake` | `{arm: true\|false}` | `{armed: bool, words: [...]}` — arm/disarm wake detection |
-| `speech.speak` | `{text, voice?, model?}` | `{played, chars, sample_rate}` — streams TTS to the speaker (pauses mic) |
-| `speech.stop_tts` | `{}` | `{stopped}` — cancel active playback |
+| `speech.speak` | `{text, voice?, model?, epoch_id?}` | `{played, chars, sample_rate, epoch_id?}` — streams TTS to the speaker (pauses mic); `epoch_id` (u64) echoed on all `speech.tts` events |
+| `speech.stop_tts` | `{epoch_id?}` | `{stopped, played_ms, played_char_offset, epoch_id?}` — cancel active playback; epoch-scoped (mismatched epoch = `{stopped: false, epoch_mismatch: true}`); `played_ms` exact, `played_char_offset` estimated at the nominal speaking rate |
 | `speech.reprobe` | `{}` | `{audio_lane}` — re-probe the fusion-mlx audio lane on demand (refreshes `list_models` cache) |
 
 M2 realtime push: connect WebSocket `/stream/stt` to receive `speech.asr`
 notification frames (`listening` → `speaking` → `transcribing` → `final`, or
-`error`). M3 adds `speech.wake` notifications on the same socket (then
+`error`). Issue #16 (full-duplex Phase 1) adds `speech.asr_partial` frames
+(`{text, stability, part_seq, ts_ms, epoch_id?}`) while the user speaks —
+opt-in via `FUSION_SPEECH_ASR_INTERIM_MS` (0 = off; the mlx delegated
+endpoint is batch-only, so each partial re-transcribes the open segment).
+An `epoch_id` supplied to `speech.start_listening` / `speech.speak` /
+`speech.stop_tts` is echoed on ASR/TTS events and scopes cancellation.
+M3 adds `speech.wake` notifications on the same socket (then
 auto-starts ASR for the listen window). M4 adds `speech.tts` progress events
 on the same socket. Keepalive is its own event type — `{"event":
 "speech.keepalive"}` every `FUSION_SPEECH_WS_KEEPALIVE_S` idle, distinct from
@@ -347,7 +353,7 @@ Unit + adversarial gate suite run offline (no model load, no live daemon):
 ```bash
 cd ~/fusion && source .venv/bin/activate
 cd fusion-speech
-FUSION_MLX_API_KEY=<key> pytest tests/ -q              # 243 passed, 8 skipped
+FUSION_MLX_API_KEY=<key> pytest tests/ -q              # 252 passed, 8 skipped
 ruff check fusion_speech tests                         # clean
 ```
 
@@ -612,5 +618,9 @@ Verified: 147 tests green (`tests/test_wave5.py`, `tests/test_config_validation.
   STT 404 fallback (PR #15). Real-load gate 5/6; STT step skipped citing
   upstream fusion-mlx #2100. fusion-core loopback-proxy issue filed
   (dahai80/fusion-core#76).
+- **0.1.11** — full-duplex Phase 1 (closes #16, interface-compatible): interim
+  ASR hypotheses (`speech.asr_partial`, opt-in `FUSION_SPEECH_ASR_INTERIM_MS`),
+  epoch tagging with epoch-scoped cancellation, played-offset reconciliation
+  (`played_ms` / `played_char_offset` on stop_tts).
 
 License: Apache-2.0.

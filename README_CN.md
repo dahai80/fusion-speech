@@ -7,7 +7,7 @@ doc_type: readme
 title: { zh: "fusion-speech 中文说明", en: "fusion-speech (Chinese)" }
 audience: engineer
 status: draft
-version: 0.1.10
+version: 0.1.11
 updated: 2026-12-26
 owner: "@dahai"
 source_of_truth:
@@ -457,5 +457,11 @@ FATAL/LOGIC/ARCH/PERF/MAINT）已全修。无公开契约改动；本轮收紧�
 - **0.1.10** — 流水线延迟打点（PR #14）+ 环回代理绕过与 STT 404 回退（PR #15）。
   real-load 门禁 5/6 绿；STT 步骤引用上游 fusion-mlx #2100 跳过。
   已提 fusion-core 环回代理 issue（dahai80/fusion-core#76）。
+
+- **0.1.11** — 全双工 Phase 1（关闭 #16，接口全部向后兼容）：ASR 中间假设
+  （`speech.asr_partial`，`FUSION_SPEECH_ASR_INTERIM_MS` 选开，0 = 关闭）；
+  epoch 标记（`speech.speak`/`speech.stop_tts`/`speech.start_listening` 接受
+  u64 `epoch_id` 并在 ASR/TTS 事件回显，取消按 epoch 定界）；已播放偏移对账
+  （`stop_tts` 返回 `{played_ms, played_char_offset}`）。
 
 License: Apache-2.0.

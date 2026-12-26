@@ -27,7 +27,7 @@ class AsrService:
         # already-active check and building two listeners on one mic).
         self._lock = asyncio.Lock()
 
-    async def start_listening(self, audio_source=None, *, engine: str = "local") -> dict:
+    async def start_listening(self, audio_source=None, *, engine: str = "local", epoch_id: int | None = None) -> dict:
         async with self._lock:
             if self.listener is not None and self.listener.active:
                 return {"listening": True, "already": True}
@@ -47,7 +47,7 @@ class AsrService:
                 audio_source=audio_source,
             )
             try:
-                result = await self.listener.start()
+                result = await self.listener.start(epoch_id=epoch_id)
             except Exception as e:
                 self.listener = None
                 self.listening = False

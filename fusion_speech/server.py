@@ -171,8 +171,8 @@ class SpeechDaemon:
         self.tts.player = value
 
     # --- facade delegators (patch surface for tests) ---
-    async def start_listening(self, audio_source=None) -> dict:
-        return await self.asr.start_listening(audio_source=audio_source)
+    async def start_listening(self, audio_source=None, epoch_id: int | None = None) -> dict:
+        return await self.asr.start_listening(audio_source=audio_source, epoch_id=epoch_id)
 
     async def stop_listening(self) -> dict:
         return await self.asr.stop_listening()
@@ -186,10 +186,12 @@ class SpeechDaemon:
     async def set_hotwords(self, words: list[str]) -> list[str]:
         return await self.wake.set_hotwords(words)
 
-    async def stop_tts(self) -> dict:
-        return await self.tts.stop_tts()
+    async def stop_tts(self, epoch_id: int | None = None) -> dict:
+        return await self.tts.stop_tts(epoch_id)
 
-    async def speak(self, text: str, voice: str = "", model: str = "", *, synthesize=None, stream_factory=None) -> dict:
+    async def speak(
+        self, text: str, voice: str = "", model: str = "", *, synthesize=None, stream_factory=None, epoch_id=None
+    ) -> dict:
         # Orchestration stays on the facade (Wave 2 keystone): wake pause/resume
         # + ASR stop/resume wrap the leaf TtsService._play so test patches on
         # daemon.speak / daemon.stop_listening / daemon.start_listening keep
@@ -207,7 +209,7 @@ class SpeechDaemon:
                 await self.stop_listening()
         try:
             result = await self.tts._play(
-                text, voice=voice, model=model, synthesize=synthesize, stream_factory=stream_factory
+                text, voice=voice, model=model, synthesize=synthesize, stream_factory=stream_factory, epoch_id=epoch_id
             )
         finally:
             # R5: a resume failure leaves wake/ASR half-restored — previously
@@ -437,7 +439,7 @@ class SpeechDaemon:
                                 await ws.send_json({"event": "speech.session.error", "error": result["error"]})
                         elif ftype == "tts_cancel":
                             if session is not None:
-                                await session.cancel_tts()
+                                await session.cancel_tts(epoch_id=frame.get("epoch_id"))
                         else:
                             await ws.send_json(
                                 {"event": "speech.session.error", "error": f"unknown control type {ftype!r}"}
