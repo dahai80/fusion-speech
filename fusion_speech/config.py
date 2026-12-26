@@ -36,6 +36,13 @@ DEFAULT_WS_MAX_FRAME_BYTES = 65536
 DEFAULT_BARGE_IN = True
 DEFAULT_REPROMPT_CONFIDENCE = 0.0
 DEFAULT_TTS_QUEUE_MAX = 8
+# Issue #16 gap 1: interim ASR partial emission interval. 0 = disabled (the
+# fusion-mlx delegated endpoint is batch-only; a partial tick re-transcribes
+# the open segment's buffer, so it is opt-in).
+DEFAULT_ASR_INTERIM_MS = 0
+# Issue #16 gap 3: nominal speaking rate used to estimate played_char_offset
+# from played_ms (the bridge cannot map PCM frames back to source chars).
+DEFAULT_TTS_CHARS_PER_SEC = 14.0
 DEFAULT_AZURE_LANGUAGE = "en-US"
 DEFAULT_AZURE_TTS_VOICE = "en-US-AriaNeural"
 REQUIRED_SAMPLE_RATE = 16000
@@ -139,6 +146,12 @@ class SpeechConfig:
     # sentence (the tail is the newest, most relevant one) and emits
     # speech.queue_overflow so downstream can decide to skip.
     tts_queue_max: int = field(default_factory=lambda: _env_int("FUSION_SPEECH_TTS_QUEUE_MAX", DEFAULT_TTS_QUEUE_MAX))
+    # Issue #16 gap 1: interim ASR partials (speech.asr_partial). 0 = off.
+    asr_interim_ms: int = field(default_factory=lambda: _env_int("FUSION_SPEECH_ASR_INTERIM_MS", DEFAULT_ASR_INTERIM_MS))
+    # Issue #16 gap 3: nominal chars/sec for played_char_offset estimation.
+    tts_chars_per_sec: float = field(
+        default_factory=lambda: _env_float("FUSION_SPEECH_TTS_CHARS_PER_SEC", DEFAULT_TTS_CHARS_PER_SEC)
+    )
     tts_output_device: str = field(default_factory=lambda: _env_str("FUSION_SPEECH_TTS_OUTPUT_DEVICE", ""))
     # Issue #4: Azure AI Speech cloud engines. Empty key/region keeps azure
     # unregistered (fail-soft — local engine stays the default); real values
@@ -200,6 +213,10 @@ class SpeechConfig:
             raise ValueError(f"probe_interval_s must be > 0, got {self.probe_interval_s}")
         if self.ws_max_frame_bytes <= 0:
             raise ValueError(f"ws_max_frame_bytes must be > 0, got {self.ws_max_frame_bytes}")
+        if self.asr_interim_ms < 0:
+            raise ValueError(f"asr_interim_ms must be >= 0, got {self.asr_interim_ms}")
+        if self.tts_chars_per_sec <= 0:
+            raise ValueError(f"tts_chars_per_sec must be > 0, got {self.tts_chars_per_sec}")
         if not 0 <= self.reprompt_min_confidence <= 1:
             raise ValueError(
                 f"reprompt_min_confidence must be in [0, 1] (0 = disabled), got {self.reprompt_min_confidence}"

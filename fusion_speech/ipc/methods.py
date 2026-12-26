@@ -183,8 +183,10 @@ async def handle_list_models(params: dict, daemon) -> dict:
 async def handle_start_listening(params: dict, daemon) -> dict:
     # Start realtime mic capture + streaming ASR. speech.asr notifications are
     # pushed to /stream/stt WebSocket subscribers. Returns once capture starts.
-    logger.info("speech.start_listening")
-    return await daemon.start_listening()
+    # Issue #16 gap 2: epoch_id attaches to all ASR events for this session.
+    epoch_id = _validate_epoch_id(params)
+    logger.info("speech.start_listening epoch=%s", epoch_id)
+    return await daemon.start_listening(epoch_id=epoch_id)
 
 
 async def handle_stop_listening(params: dict, daemon) -> dict:
@@ -209,6 +211,19 @@ async def handle_wake(params: dict, daemon) -> dict:
     return await daemon.disarm_wake()
 
 
+def _validate_epoch_id(params: dict) -> int | None:
+    # Issue #16 gap 2: opaque u64 epoch passthrough. Absent/empty = None
+    # (unscoped); a bad type/range is a caller bug — fail loudly.
+    raw = params.get("epoch_id")
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise ValueError(f"epoch_id must be a u64 int, got {type(raw).__name__}")
+    if not 0 <= raw < 2**64:
+        raise ValueError(f"epoch_id out of u64 range: {raw}")
+    return raw
+
+
 async def handle_speak(params: dict, daemon) -> dict:
     text = params.get("text", "")
     if not text:
@@ -217,13 +232,15 @@ async def handle_speak(params: dict, daemon) -> dict:
         raise ValueError(f"text too long: {len(text)} > {MAX_TEXT} chars")
     voice = params.get("voice", "") or daemon.config.tts_voice
     model = params.get("model", "") or _resolve_tts_model(daemon)
-    logger.info("speech.speak chars=%d model=%s", len(text), model)
-    return await daemon.speak(text, voice=voice, model=model)
+    epoch_id = _validate_epoch_id(params)
+    logger.info("speech.speak chars=%d model=%s epoch=%s", len(text), model, epoch_id)
+    return await daemon.speak(text, voice=voice, model=model, epoch_id=epoch_id)
 
 
 async def handle_stop_tts(params: dict, daemon) -> dict:
-    logger.info("speech.stop_tts")
-    return await daemon.stop_tts()
+    epoch_id = _validate_epoch_id(params)
+    logger.info("speech.stop_tts epoch=%s", epoch_id)
+    return await daemon.stop_tts(epoch_id)
 
 
 async def handle_reprobe(params: dict, daemon) -> dict:
