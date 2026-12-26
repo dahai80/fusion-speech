@@ -347,7 +347,7 @@ Unit + adversarial gate suite run offline (no model load, no live daemon):
 ```bash
 cd ~/fusion && source .venv/bin/activate
 cd fusion-speech
-FUSION_MLX_API_KEY=<key> pytest tests/ -q              # 229 passed, 7 skipped
+FUSION_MLX_API_KEY=<key> pytest tests/ -q              # 243 passed, 8 skipped
 ruff check fusion_speech tests                         # clean
 ```
 
@@ -608,5 +608,9 @@ Verified: 147 tests green (`tests/test_wave5.py`, `tests/test_config_validation.
   race.
 - **0.1.9** — lint debt cleared (PR #13): ruff 25 -> 0, auto-fixes confined
   to `ci/validate_docs.py`. No runtime change.
+- **0.1.10** — pipeline latency clocks (PR #14) + loopback proxy bypass and
+  STT 404 fallback (PR #15). Real-load gate 5/6; STT step skipped citing
+  upstream fusion-mlx #2100. fusion-core loopback-proxy issue filed
+  (dahai80/fusion-core#76).
 
 License: Apache-2.0.

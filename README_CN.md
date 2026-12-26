@@ -7,8 +7,8 @@ doc_type: readme
 title: { zh: "fusion-speech 中文说明", en: "fusion-speech (Chinese)" }
 audience: engineer
 status: draft
-version: 0.1.6
-updated: 2026-11-07
+version: 0.1.10
+updated: 2026-12-26
 owner: "@dahai"
 source_of_truth:
   - README_CN.md
@@ -453,5 +453,9 @@ FATAL/LOGIC/ARCH/PERF/MAINT）已全修。无公开契约改动；本轮收紧�
   [`docs/INTEGRATION_GUIDE.md`](docs/INTEGRATION_GUIDE.md) 与开发者
   [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md)；0.1.0rc1 之上的补丁。无运行时
   改动。已知上游限制：fusion-mlx issue #668（STT 500）—— 见测试。
+
+- **0.1.10** — 流水线延迟打点（PR #14）+ 环回代理绕过与 STT 404 回退（PR #15）。
+  real-load 门禁 5/6 绿；STT 步骤引用上游 fusion-mlx #2100 跳过。
+  已提 fusion-core 环回代理 issue（dahai80/fusion-core#76）。
 
 License: Apache-2.0.
