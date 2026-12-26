@@ -31,7 +31,7 @@ class TtsService:
         # playing stream (it would block on this lock until speak finished).
         self._lock = asyncio.Lock()
 
-    async def _play(self, text, voice="", model="", *, synthesize=None, stream_factory=None) -> dict:
+    async def _play(self, text, voice="", model="", *, synthesize=None, stream_factory=None, epoch_id=None) -> dict:
         async with self._lock:
             if self.player is not None and self.player.active:
                 logger.warning("speak rejected: already speaking")
@@ -44,7 +44,7 @@ class TtsService:
             metrics.speaking.set(1)
             metrics.tts_speak_total.inc()
         try:
-            result = await player.speak(text, voice=voice, model=model)
+            result = await player.speak(text, voice=voice, model=model, epoch_id=epoch_id)
         finally:
             async with self._lock:
                 self.speaking = False
@@ -52,11 +52,11 @@ class TtsService:
                 metrics.speaking.set(0)
         return result
 
-    async def stop_tts(self) -> dict:
+    async def stop_tts(self, epoch_id: int | None = None) -> dict:
         # No lock: must be able to interrupt a playing stream immediately. Reads
         # self.player (single attr read is atomic under GIL) and cancels.
         player = self.player
-        logger.info("speech.stop_tts active=%s", player is not None)
+        logger.info("speech.stop_tts active=%s epoch=%s", player is not None, epoch_id)
         if player is None:
             return {"stopped": False}
-        return await player.cancel()
+        return await player.cancel(epoch_id)

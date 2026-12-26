@@ -81,6 +81,13 @@ class StreamingListener:
         # with a warning (backpressure).
         self._inflight = 0
         self._max_inflight = 4
+        # Issue #16 gap 2: opaque caller-supplied epoch echoed on ASR events.
+        self._epoch_id: int | None = None
+        # Issue #16 gap 1: interim partial state (one tick task per segment).
+        self._interim_task: asyncio.Task | None = None
+        self._segment_open = False
+        self._interim_seq = 0
+        self._last_partial = ""
         # Pipeline latency clocks (full-duplex Phase 0). JSONL is opt-in via
         # config.latency_log_dir; the Prometheus histogram is always on.
         self._latency = LatencyRecorder(log_dir=getattr(config, "latency_log_dir", "") or None)
@@ -89,11 +96,12 @@ class StreamingListener:
     def active(self) -> bool:
         return self._active
 
-    async def start(self) -> dict:
+    async def start(self, epoch_id: int | None = None) -> dict:
         if self._active:
             logger.warning("streaming listener already active")
             return {"listening": True, "already": True}
         self._loop = asyncio.get_running_loop()
+        self._epoch_id = epoch_id
         self.vad.reset()
         self._capture = []
         self._capture_start = None
@@ -116,6 +124,7 @@ class StreamingListener:
                 "event": "speech.asr",
                 "state": "listening",
                 "seq": 0,
+                **self._epoch(),
             }
         )
         return {"listening": True}
@@ -142,6 +151,7 @@ class StreamingListener:
                     timeout=10.0,
                 )
         self._transcribe_tasks.clear()
+        await self._cancel_interim()
         self.vad.flush()
         if self._own_source:
             self.source.stop()
@@ -171,17 +181,99 @@ class StreamingListener:
         self._capture_start = sum(c.size for c in self._capture) - lead
         if self._capture_start < 0:
             self._capture_start = 0
+        self._segment_open = True
+        self._interim_seq = 0
+        self._last_partial = ""
         if self._loop is not None and self._notifier is not None:
             asyncio.run_coroutine_threadsafe(
-                self._notify({"event": "speech.asr", "state": "speaking", "seq": 0}),
+                self._notify({"event": "speech.asr", "state": "speaking", "seq": 0, **self._epoch()}),
                 self._loop,
             )
+            # Issue #16 gap 1: opt-in interim partials while the user speaks.
+            if self.config.asr_interim_ms > 0:
+                self._interim_task = asyncio.ensure_future(self._interim_loop(), loop=self._loop)
+
+    def _epoch(self) -> dict:
+        return {"epoch_id": self._epoch_id} if self._epoch_id is not None else {}
+
+    async def _cancel_interim(self) -> None:
+        self._segment_open = False
+        if self._interim_task is not None and not self._interim_task.done():
+            self._interim_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._interim_task
+        self._interim_task = None
+
+    async def _interim_loop(self) -> None:
+        # While the segment is open, periodically re-transcribe the open
+        # segment's buffer and emit speech.asr_partial. One tick in flight —
+        # a slow transcribe skips ticks rather than piling up (mlx is
+        # batch-only; the partial cost is a full segment re-transcribe).
+        interval = self.config.asr_interim_ms / 1000.0
+        try:
+            while self._segment_open and self._active:
+                await asyncio.sleep(interval)
+                if not self._segment_open or not self._active:
+                    return
+                pcm = self._open_segment_pcm()
+                if pcm.size < self.config.sample_rate // 10:
+                    continue
+                try:
+                    wav_bytes = pcm_to_wav(pcm, self.config.sample_rate)
+                    result = await self._transcribe(
+                        self.config,
+                        wav_bytes,
+                        filename=f"interim-{self._segment_seq}.wav",
+                        language=self.config.language,
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    logger.warning("interim transcribe failed (seq %d): %s", self._segment_seq, e)
+                    continue
+                if not self._segment_open:
+                    return
+                text = (result.get("text") or "").strip()
+                # prefix stability: how much of the previous partial survived
+                prev = self._last_partial
+                stability = 0.0
+                if prev and text.startswith(prev[: max(1, int(len(prev) * 0.8))]):
+                    stability = min(1.0, len(prev) / max(1, len(text)))
+                self._last_partial = text
+                self._interim_seq += 1
+                await self._notify(
+                    {
+                        "event": "speech.asr_partial",
+                        "seq": self._segment_seq + 1,
+                        "part_seq": self._interim_seq,
+                        "text": text,
+                        "stability": round(stability, 3),
+                        "ts_ms": int(time.time() * 1000),
+                        **self._epoch(),
+                    }
+                )
+        except asyncio.CancelledError:
+            raise
+
+    def _open_segment_pcm(self) -> np.ndarray:
+        # Capture tail from the current segment onset to now (no trim — read
+        # only; _collect_pcm owns trimming on close).
+        if not self._capture or self._capture_start is None:
+            return np.empty(0, dtype=np.float32)
+        full = np.concatenate(self._capture)
+        if self._capture_start >= full.size:
+            return np.empty(0, dtype=np.float32)
+        return full[self._capture_start :].astype(np.float32, copy=False)
 
     def _on_close(self, segment: VadSegment) -> None:
         # Called on the drain task (asyncio thread) — safe to schedule directly.
         # May also be reached from flush() (still loop thread). R4: cap creation.
         if self._loop is None:
             return
+        self._segment_open = False
+        if self._interim_task is not None and not self._interim_task.done():
+            self._interim_task.cancel()
+        self._interim_task = None
         self._segment_seq += 1
         seq = self._segment_seq
         if self._inflight >= self._max_inflight:
@@ -215,6 +307,7 @@ class StreamingListener:
                     "seq": seq,
                     "text": "",
                     "skipped": True,
+                    **self._epoch(),
                 }
             )
             return
@@ -228,6 +321,7 @@ class StreamingListener:
                     "seq": seq,
                     "text": "",
                     "skipped": True,
+                    **self._epoch(),
                 }
             )
             return
@@ -239,6 +333,7 @@ class StreamingListener:
                 "state": "transcribing",
                 "seq": seq,
                 "duration": round(pcm.size / self.config.sample_rate, 3),
+                **self._epoch(),
             }
         )
         metrics.asr_segments_total.inc()
@@ -260,6 +355,7 @@ class StreamingListener:
                     "state": "error",
                     "seq": seq,
                     "error": str(e),
+                    **self._epoch(),
                 }
             )
             return
@@ -280,7 +376,7 @@ class StreamingListener:
             if result.get(key) is not None:
                 final[key] = result[key]
         with self._latency.span("dispatch"):
-            await self._notify(final)
+            await self._notify({**final, **self._epoch()})
 
     def _collect_pcm(self, segment: VadSegment) -> np.ndarray:
         # Slice from the drain-mirrored _capture (onset marked by _on_open),

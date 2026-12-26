@@ -52,7 +52,7 @@ def _patch_daemon_tts(daemon):
 
     real_speak = daemon.speak
 
-    async def patched_speak(text, voice="", model="", synthesize=None, stream_factory=None):
+    async def patched_speak(text, voice="", model="", synthesize=None, stream_factory=None, epoch_id=None):
         return await real_speak(
             text,
             voice=voice,
@@ -89,7 +89,7 @@ async def test_status_reports_speaking():
 
     real_speak = daemon.speak
 
-    async def patched_speak(text, voice="", model="", synthesize=None, stream_factory=None):
+    async def patched_speak(text, voice="", model="", synthesize=None, stream_factory=None, epoch_id=None):
         return await real_speak(
             text,
             voice=voice,
@@ -140,7 +140,7 @@ async def test_speak_pauses_wake_during_playback():
 
     real_speak = daemon.speak
 
-    async def patched_speak(text, voice="", model="", synthesize=None, stream_factory=None):
+    async def patched_speak(text, voice="", model="", synthesize=None, stream_factory=None, epoch_id=None):
         return await real_speak(
             text,
             voice=voice,
@@ -173,7 +173,7 @@ async def test_speak_stops_and_restarts_asr():
 
     real_speak = daemon.speak
 
-    async def patched_speak(text, voice="", model="", synthesize=None, stream_factory=None):
+    async def patched_speak(text, voice="", model="", synthesize=None, stream_factory=None, epoch_id=None):
         return await real_speak(
             text,
             voice=voice,
