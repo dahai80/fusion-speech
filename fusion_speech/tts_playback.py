@@ -44,6 +44,12 @@ class StreamingPlayer:
         self._speaking = False
         self._cancelled = False
         self._sample_rate = 0
+        # Issue #16 gaps 2+3: caller-supplied epoch passthrough + played-offset
+        # accounting (frames written -> played_ms -> estimated char offset).
+        self.epoch_id: int | None = None
+        self._text_len = 0
+        self._played_frames = 0
+        self._playback_done = False
 
     @property
     def active(self) -> bool:
@@ -53,13 +59,17 @@ class StreamingPlayer:
     def speaking(self) -> bool:
         return self._speaking
 
-    async def speak(self, text: str, voice: str = "", model: str = "") -> dict:
+    async def speak(self, text: str, voice: str = "", model: str = "", epoch_id: int | None = None) -> dict:
         if self._active:
             logger.warning("speak already in flight")
             return {"played": False, "error": "already speaking"}
         self._active = True
         self._cancelled = False
         self._sample_rate = 0
+        self.epoch_id = epoch_id
+        self._text_len = len(text)
+        self._played_frames = 0
+        self._playback_done = False
         # clamp buffer_s to a sane upper bound; lower-bound the cap at 1 so a
         # zero/tiny buffer cannot degenerate into a 0-slot queue (audit P1),
         # but do not force a 0.1s floor — a legitimately small buffer (e.g.
@@ -67,7 +77,7 @@ class StreamingPlayer:
         buffer_s = min(10.0, max(0.0, float(self.config.tts_playback_buffer_s)))
         cap = max(1, int(buffer_s * self.config.sample_rate))
         self._queue = asyncio.Queue(maxsize=cap)
-        await self._notify({"event": "speech.tts", "state": "starting", "chars": len(text)})
+        await self._notify({"event": "speech.tts", "state": "starting", "chars": len(text), **self._epoch()})
         self._fetch_task = asyncio.create_task(self._fetch_loop(text, voice, model))
         self._write_task = asyncio.create_task(self._write_loop())
         try:
@@ -85,10 +95,12 @@ class StreamingPlayer:
             self._close_stream()
             self._active = False
         if self._cancelled:
-            await self._notify({"event": "speech.tts", "state": "cancelled"})
-            return {"played": False, "cancelled": True}
-        await self._notify({"event": "speech.tts", "state": "done", "chars": len(text)})
-        return {"played": True, "chars": len(text), "sample_rate": self._sample_rate}
+            await self._notify({"event": "speech.tts", "state": "cancelled", **self._epoch()})
+            result = {"played": False, "cancelled": True, **self.played_offset()}
+            return {**result, **self._epoch()}
+        await self._notify({"event": "speech.tts", "state": "done", "chars": len(text), **self._epoch()})
+        self._playback_done = True
+        return {"played": True, "chars": len(text), "sample_rate": self._sample_rate, **self._epoch()}
 
     async def _fetch_loop(self, text: str, voice: str, model: str) -> None:
         header_seen = False
@@ -143,9 +155,12 @@ class StreamingPlayer:
                     started = True
                     t0 = time.monotonic()
                     self._speaking = True
-                    await self._notify({"event": "speech.tts", "state": "speaking"})
+                    await self._notify({"event": "speech.tts", "state": "speaking", **self._epoch()})
                 if self._out_stream is not None:
                     self._write_frame(frame)
+                    # Issue #16 gap 3: count frames actually handed to the
+                    # output stream so a cancel can report played playback time.
+                    self._played_frames += frame.size
         finally:
             if t0 is not None:
                 self._latency.record("playback", time.monotonic() - t0)
@@ -195,15 +210,34 @@ class StreamingPlayer:
             stream.close()
         logger.info("tts output closed")
 
-    async def cancel(self) -> dict:
+    async def cancel(self, epoch_id: int | None = None) -> dict:
+        # Issue #16 gap 2: epoch-scoped cancel. A late cancel carrying an older
+        # epoch must not kill audio of a newer epoch. No epoch = unconditional.
         if not self._active:
             return {"stopped": False}
+        if epoch_id is not None and self.epoch_id is not None and epoch_id != self.epoch_id:
+            logger.info("tts cancel ignored: epoch %s != active %s", epoch_id, self.epoch_id)
+            return {"stopped": False, "epoch_mismatch": True, "active_epoch_id": self.epoch_id}
         self._cancelled = True
         if self._queue is not None:
             with contextlib.suppress(asyncio.QueueFull):
                 self._queue.put_nowait(None)
         logger.info("tts cancel requested")
-        return {"stopped": True}
+        return {"stopped": True, **self.played_offset(), **self._epoch()}
+
+    def played_offset(self) -> dict:
+        # Issue #16 gap 3: played_ms is exact (frames written to the output
+        # stream); played_char_offset is an estimate at the configured nominal
+        # speaking rate — the bridge cannot map PCM frames back to source chars.
+        if self._playback_done:
+            return {"played_ms": 0, "played_char_offset": self._text_len}
+        rate = self._sample_rate or self.config.sample_rate
+        played_ms = round(self._played_frames * 1000.0 / rate) if rate else 0
+        offset = round(played_ms / 1000.0 * self.config.tts_chars_per_sec)
+        return {"played_ms": played_ms, "played_char_offset": min(self._text_len, offset)}
+
+    def _epoch(self) -> dict:
+        return {"epoch_id": self.epoch_id} if self.epoch_id is not None else {}
 
     async def _notify(self, payload: dict) -> None:
         if self._notifier is None:

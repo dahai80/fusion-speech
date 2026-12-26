@@ -293,6 +293,8 @@ class WsIngressSession:
             "model": params.get("model", ""),
             "ref_audio": params.get("ref_audio", ""),
             "ref_text": params.get("ref_text", ""),
+            # Issue #16 gap 2: opaque epoch passthrough (None = unscoped).
+            "epoch_id": params.get("epoch_id"),
         }
         if self._speak_task is None or self._speak_task.done():
             # no worker: spawn one; the queue is empty so the put cannot fail
@@ -415,7 +417,9 @@ class WsIngressSession:
             stream_factory=stream_factory,
         )
         try:
-            result = await self.player.speak(item["text"], voice=item.get("voice", ""), model=item.get("model", ""))
+            result = await self.player.speak(
+                item["text"], voice=item.get("voice", ""), model=item.get("model", ""), epoch_id=item.get("epoch_id")
+            )
         finally:
             self.player = None
             self.sink = None
@@ -431,14 +435,14 @@ class WsIngressSession:
                     await self.daemon.asr.start_listening(audio_source=self.source, engine=self.asr_engine_name)
         # else: more sentences queued — stay in speaking, worker loops
 
-    async def cancel_tts(self) -> dict:
+    async def cancel_tts(self, epoch_id: int | None = None) -> dict:
         player = self.player
         self._clear_speak_queue(reason="tts_cancel")
         if player is None:
             return {"stopped": False, "queue_cleared": True}
         if self.sink is not None:
             self.sink.flush()
-        result = await player.cancel()
+        result = await player.cancel(epoch_id)
         result["queue_cleared"] = True
         return result
 
