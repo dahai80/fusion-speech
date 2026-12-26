@@ -13,6 +13,7 @@ from fusion_speech.metrics import metrics
 from fusion_speech.ring_buffer import RingBuffer
 from fusion_speech.session import SESSION_INTERRUPTED, SESSION_LISTENING, SESSION_SPEAKING, VoiceSession
 from fusion_speech.tts_playback import StreamingPlayer
+from fusion_speech.tts_prefetch import SpeakPrefetcher
 
 logger = logging.getLogger(__name__)
 
@@ -145,6 +146,9 @@ class WsTtsSink:
         pass
 
 
+_PREFETCH_WAIT_S = 2.0
+
+
 class WsIngressSession:
     # One /stream/audio connection = one voice session (M-A + M-B). Owns the
     # WS-fed StreamAudioSource, the StreamingListener (via AsrService — same
@@ -201,6 +205,10 @@ class WsIngressSession:
         self._speak_task: asyncio.Task | None = None
         self._speak_inflight = False
         self._stopping = False
+        # FD-1: prefetch of the next queued sentence's synthesis while the
+        # current one plays (None = no prefetch in flight).
+        self._prefetch: SpeakPrefetcher | None = None
+        self._prefetch_item: dict | None = None
         # Ownership latch: a session rejected at start (ASR slot busy) must not
         # tear down shared daemon state in stop() — it never took any.
         self._started = False
@@ -301,6 +309,8 @@ class WsIngressSession:
             self._speak_queue.put_nowait(item)
             self._speak_task = asyncio.create_task(self._speak_worker())
             return {"speaking": True, "session": self.session_id, "queue_depth": 0}
+        if self._speak_task is not None and not self._speak_task.done():
+            self._maybe_start_prefetch(item)
         try:
             self._speak_queue.put_nowait(item)
         except asyncio.QueueFull:
@@ -325,10 +335,68 @@ class WsIngressSession:
             "queue_depth": self._speak_queue.qsize(),
         }
 
+    def _maybe_start_prefetch(self, item: dict) -> None:
+        # FD-1: a sentence is still playing and the caller just queued the
+        # next one — start synthesizing it now so playback continues without
+        # paying first-chunk synthesis latency between sentences.
+        if self._prefetch is not None or self._stopping:
+            return
+        try:
+            engine = make_tts_engine(self.tts_engine_name, self.config)
+            synth = tts_engine_adapter(engine, ref_audio=item.get("ref_audio", ""), ref_text=item.get("ref_text", ""))
+            text = item["text"]
+            voice = item.get("voice", "")
+            model = item.get("model", "")
+
+            def _factory():
+                return synth(self.config, text, voice=voice, model=model, stream=True)
+
+            prefetch = SpeakPrefetcher(_factory)
+            prefetch.start()
+            self._prefetch = prefetch
+            self._prefetch_item = item
+            logger.info("ws session %s tts prefetch started (%d chars)", self.session_id, len(text))
+        except Exception as exc:
+            logger.warning("ws session %s tts prefetch spawn failed: %r", self.session_id, exc)
+
+    def _cancel_prefetch(self) -> None:
+        if self._prefetch is not None:
+            self._prefetch.cancel()
+            self._prefetch = None
+        self._prefetch_item = None
+
+    async def _take_prefetch(self, item: dict):
+        # Returns a cached synthesize callable when the prefetch for THIS item
+        # settled ready (after a short wait budget), else None — the prefetch
+        # slot is always cleared and an unsettled prefetch is cancelled so the
+        # live synthesis path runs (status quo behavior).
+        prefetch = self._prefetch if self._prefetch_item is item else None
+        self._prefetch = None
+        self._prefetch_item = None
+        if prefetch is None:
+            return None
+        if not prefetch.ready and not await prefetch.wait(_PREFETCH_WAIT_S):
+            prefetch.cancel()
+            return None
+        if not prefetch.ready:
+            return None
+        chunks = prefetch.chunks()
+
+        def _cached_synthesis(config, text, voice="", model="", stream=True, **kwargs):
+            async def _gen():
+                for chunk in chunks:
+                    yield chunk
+
+            return _gen()
+
+        logger.info("ws session %s tts prefetch hit (%d chunks)", self.session_id, len(chunks))
+        return _cached_synthesis
+
     def _clear_speak_queue(self, *, reason: str) -> int:
         # Drop every pending speak frame (tts_cancel / barge-in / item
         # failure): the queued sentences belong to the aborted utterance and
         # are stale the moment playback stops.
+        self._cancel_prefetch()
         dropped = 0
         while True:
             try:
@@ -398,6 +466,7 @@ class WsIngressSession:
                 }
             )
             return
+        synthesize_fn = await self._take_prefetch(item)
         engine = make_tts_engine(self.tts_engine_name, self.config)
         sink = None
         stream_factory = None
@@ -408,12 +477,14 @@ class WsIngressSession:
             def stream_factory(**kwargs):
                 return sink
 
+        if synthesize_fn is None:
+            synthesize_fn = tts_engine_adapter(
+                engine, ref_audio=item.get("ref_audio", ""), ref_text=item.get("ref_text", "")
+            )
         self.player = StreamingPlayer(
             self.config,
             notifier=self.daemon.broadcast,
-            synthesize=tts_engine_adapter(
-                engine, ref_audio=item.get("ref_audio", ""), ref_text=item.get("ref_text", "")
-            ),
+            synthesize=synthesize_fn,
             stream_factory=stream_factory,
         )
         try:
