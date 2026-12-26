@@ -88,6 +88,24 @@ class StreamingListener:
         self._segment_open = False
         self._interim_seq = 0
         self._last_partial = ""
+        # FD-2: adaptive endpointing — retune the VAD close threshold per ASR
+        # partial tail (sentence-final -> short silence, mid-thought -> hold).
+        self._endpointer = None
+        if getattr(config, "asr_adaptive_endpointing", False):
+            from fusion_speech.endpointing import AdaptiveEndpointer
+
+            base = int(getattr(config, "min_silence_ms", 600))
+            self._endpointer = AdaptiveEndpointer(
+                base_ms=base,
+                min_ms=int(getattr(config, "endpointing_min_ms", 250)),
+                max_ms=int(getattr(config, "endpointing_max_ms", 900)),
+            )
+            logger.info(
+                "adaptive endpointing on: base=%d min=%d max=%d",
+                base,
+                self._endpointer.min_ms,
+                self._endpointer.max_ms,
+            )
         # Pipeline latency clocks (full-duplex Phase 0). JSONL is opt-in via
         # config.latency_log_dir; the Prometheus histogram is always on.
         self._latency = LatencyRecorder(log_dir=getattr(config, "latency_log_dir", "") or None)
@@ -240,6 +258,7 @@ class StreamingListener:
                 if prev and text.startswith(prev[: max(1, int(len(prev) * 0.8))]):
                     stability = min(1.0, len(prev) / max(1, len(text)))
                 self._last_partial = text
+                self._apply_endpointing(text)
                 self._interim_seq += 1
                 await self._notify(
                     {
@@ -254,6 +273,15 @@ class StreamingListener:
                 )
         except asyncio.CancelledError:
             raise
+
+    def _apply_endpointing(self, text: str) -> None:
+        # Called per interim partial. No-op when the feature is off (config
+        # rollback keeps the fixed min_silence_ms threshold).
+        if getattr(self, "_endpointer", None) is None:
+            return
+        ms = self._endpointer.suggest_ms(text)
+        with contextlib.suppress(Exception):
+            self.vad.set_min_silence_ms(ms)
 
     def _open_segment_pcm(self) -> np.ndarray:
         # Capture tail from the current segment onset to now (no trim — read

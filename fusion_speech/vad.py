@@ -138,6 +138,14 @@ class SileroVadEngine:
     def energy_only(self) -> bool:
         return self._energy_only
 
+    def set_min_silence_ms(self, ms: int) -> None:
+        # Adaptive endpointing (FD-2): the streaming listener retunes the
+        # close threshold per ASR partial. Plain int reassignment — the feed
+        # thread reads it per window, single-word writes are atomic.
+        ms = max(0, int(ms))
+        self.min_silence_samples = int(self.cfg.sample_rate * ms / 1000)
+        logger.info("vad min_silence_ms set to %d (%d samples)", ms, self.min_silence_samples)
+
     def reset(self) -> None:
         # Pre-allocated scratch buffer + write cursor (_len). feed() copies new
         # samples in at _len (O(chunk), not O(buffer) like np.concatenate), and

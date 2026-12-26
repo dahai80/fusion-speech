@@ -147,7 +147,20 @@ class SpeechConfig:
     # speech.queue_overflow so downstream can decide to skip.
     tts_queue_max: int = field(default_factory=lambda: _env_int("FUSION_SPEECH_TTS_QUEUE_MAX", DEFAULT_TTS_QUEUE_MAX))
     # Issue #16 gap 1: interim ASR partials (speech.asr_partial). 0 = off.
-    asr_interim_ms: int = field(default_factory=lambda: _env_int("FUSION_SPEECH_ASR_INTERIM_MS", DEFAULT_ASR_INTERIM_MS))
+    asr_interim_ms: int = field(
+        default_factory=lambda: _env_int("FUSION_SPEECH_ASR_INTERIM_MS", DEFAULT_ASR_INTERIM_MS)
+    )
+    # FD-2: deterministic adaptive endpointing. The streaming listener
+    # retunes the VAD close threshold per ASR partial tail: sentence-final
+    # punctuation closes after endpointing_min_ms of silence, mid-thought
+    # tails (commas/conjunctions) hold up to endpointing_max_ms. 0 ms values
+    # fall back to min_silence_ms at runtime; the feature switch allows a
+    # config-only rollback to the fixed threshold.
+    asr_adaptive_endpointing: bool = field(
+        default_factory=lambda: _env_bool("FUSION_SPEECH_ADAPTIVE_ENDPOINTING", True)
+    )
+    endpointing_min_ms: int = field(default_factory=lambda: _env_int("FUSION_SPEECH_ENDPOINTING_MIN_MS", 250))
+    endpointing_max_ms: int = field(default_factory=lambda: _env_int("FUSION_SPEECH_ENDPOINTING_MAX_MS", 900))
     # Issue #16 gap 3: nominal chars/sec for played_char_offset estimation.
     tts_chars_per_sec: float = field(
         default_factory=lambda: _env_float("FUSION_SPEECH_TTS_CHARS_PER_SEC", DEFAULT_TTS_CHARS_PER_SEC)
@@ -215,6 +228,8 @@ class SpeechConfig:
             raise ValueError(f"ws_max_frame_bytes must be > 0, got {self.ws_max_frame_bytes}")
         if self.asr_interim_ms < 0:
             raise ValueError(f"asr_interim_ms must be >= 0, got {self.asr_interim_ms}")
+        if self.endpointing_min_ms < 0 or self.endpointing_max_ms < self.endpointing_min_ms:
+            raise ValueError(f"endpointing bounds invalid: min={self.endpointing_min_ms} max={self.endpointing_max_ms}")
         if self.tts_chars_per_sec <= 0:
             raise ValueError(f"tts_chars_per_sec must be > 0, got {self.tts_chars_per_sec}")
         if not 0 <= self.reprompt_min_confidence <= 1:
