@@ -138,6 +138,7 @@ All config via environment variables (no config file). Defaults live in
 | `FUSION_SPEECH_AZURE_TTS_VOICE` | `en-US-AriaNeural` | default Azure TTS voice |
 | `FUSION_SPEECH_LOG_LEVEL` | `INFO` | log level |
 | `FUSION_SPEECH_LOG_DIR` | `~/.fusion-speech/logs` | log directory |
+| `FUSION_SPEECH_LATENCY_LOG_DIR` | (empty) | per-session pipeline latency JSONL dir (full-duplex Phase 0); empty = disabled, Prometheus histogram always on |
 | `FUSION_CLIENT_KEY` | (env only) | fusion-mlx bearer key via `fusion_core.config.client_key` (issue #6); legacy `FUSION_MLX_API_KEY` still honored as alias. Dev missing = empty + warning, `FUSION_PROFILE=prod` missing = startup error |
 | `FUSION_REGISTRY` | `~/fusion/architecture/port-registry.yaml` | port-registry location for the start.sh self-check (issue #7) |
 | `FUSION_SKIP_REGISTRY_CHECK` | (unset) | `1` bypasses the registry self-check (unregistered port would otherwise refuse to start) |
@@ -295,6 +296,7 @@ report state gauges; the ASR/TTS bridges report throughput.
 | `rpc_duration_seconds` | Histogram | `method` | RPC handler latency (seconds) |
 | `asr_segments_total` | Counter | — | ASR segments closed (VAD segment-close) |
 | `asr_transcribe_seconds` | Histogram | — | per-segment transcribe latency |
+| `pipeline_stage_seconds` | Histogram | `stage` | pipeline latency clocks: observation / transport / inference / dispatch / playback |
 | `asr_segments_dropped_total` | Counter | — | segments dropped by R4 backpressure |
 | `wake_fires_total` | Counter | — | wake-word fires |
 | `tts_speak_total` | Counter | — | `speech.speak` invocations |

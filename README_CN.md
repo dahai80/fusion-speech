@@ -129,6 +129,7 @@ asyncio.run(main())
 | `FUSION_SPEECH_AZURE_TTS_VOICE` | `en-US-AriaNeural` | 默认 Azure TTS 音色 |
 | `FUSION_SPEECH_LOG_LEVEL` | `INFO` | 日志级别 |
 | `FUSION_SPEECH_LOG_DIR` | `~/.fusion-speech/logs` | 日志目录 |
+| `FUSION_SPEECH_LATENCY_LOG_DIR` | (空) | 每会话流水线延迟 JSONL 目录（全双工 Phase 0）；空=关闭，Prometheus 直方图始终开启 |
 | `FUSION_CLIENT_KEY` | （仅环境变量） | fusion-mlx bearer key，经 `fusion_core.config.client_key` 单点解析（issue #6）；旧名 `FUSION_MLX_API_KEY` 仍作别名生效。开发环境缺 key = 空值 + 警告，`FUSION_PROFILE=prod` 缺 key = 启动报错 |
 | `FUSION_REGISTRY` | `~/fusion/architecture/port-registry.yaml` | start.sh 注册自检（issue #7）使用的 port-registry 路径 |
 | `FUSION_SKIP_REGISTRY_CHECK` | （未设置） | `1` 跳过注册自检（否则端口未注册会拒绝启动） |
@@ -225,6 +226,7 @@ HTTP 端口（`127.0.0.1:11465`）上的 `GET /metrics` 返回 Prometheus 文本
 | `rpc_duration_seconds` | Histogram | `method` | RPC handler 延迟（秒） |
 | `asr_segments_total` | Counter | — | ASR 段关闭数（VAD 段关闭） |
 | `asr_transcribe_seconds` | Histogram | — | 每段转写延迟 |
+| `pipeline_stage_seconds` | Histogram | `stage` | 流水线延迟时钟：observation / transport / inference / dispatch / playback |
 | `asr_segments_dropped_total` | Counter | — | R4 背压丢弃的段数 |
 | `wake_fires_total` | Counter | — | 唤醒词触发数 |
 | `tts_speak_total` | Counter | — | `speech.speak` 调用数 |
