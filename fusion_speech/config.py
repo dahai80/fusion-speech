@@ -155,6 +155,9 @@ class SpeechConfig:
         default_factory=lambda: _env_str("FUSION_SPEECH_AZURE_TTS_VOICE", DEFAULT_AZURE_TTS_VOICE)
     )
     log_level: str = field(default_factory=lambda: _env_str("FUSION_SPEECH_LOG_LEVEL", "INFO").upper())
+    # Pipeline latency clocks (full-duplex Phase 0): per-session JSONL dir.
+    # Empty = disabled (Prometheus histogram still on). Fail-soft on write.
+    latency_log_dir: str = field(default_factory=lambda: _env_str("FUSION_SPEECH_LATENCY_LOG_DIR", "").strip())
     log_dir: str = field(
         default_factory=lambda: os.environ.get("FUSION_SPEECH_LOG_DIR", "").strip() or str(_data_dir() / "logs")
     )
