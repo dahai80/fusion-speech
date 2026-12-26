@@ -111,3 +111,78 @@ def test_resolve_stt_model_keeps_configured_when_no_probed_set():
     daemon = SpeechDaemon(load_config())
     daemon.audio_lane = {"stt": False, "stt_models": []}
     assert _resolve_stt_model(daemon) == daemon.config.stt_model
+
+
+@pytest.mark.asyncio
+async def test_transcribe_falls_back_to_next_candidate_on_404(monkeypatch):
+    # fusion-mlx registry can list STT models whose weights were never cached
+    # (404 on transcribe). With no explicit model param the handler must retry
+    # the next probed candidate instead of failing the call.
+    from fusion_speech.ipc import methods as m
+    from fusion_speech.mlx_bridge import AudioBridgeError
+
+    daemon = SpeechDaemon(load_config())
+    daemon.audio_lane = {"stt": True, "stt_models": ["mlx-community--whisper-large-v3-mlx", "mlx-community--whisper-tiny.en-mlx"]}
+
+    calls = []
+
+    async def fake_transcribe_stream(config, audio_bytes, *, filename, language, model):
+        calls.append(model)
+        if model.endswith("large-v3-mlx"):
+            raise AudioBridgeError("transcribe failed: model not found", status=404)
+        return {"text": "hi", "model": model}
+
+    monkeypatch.setattr(m, "transcribe_stream", fake_transcribe_stream)
+    import base64 as b64
+
+    result = await m.handle_transcribe({"audio": b64.b64encode(b"x").decode(), "language": "en"}, daemon)
+    assert result["text"] == "hi"
+    assert calls == ["mlx-community--whisper-large-v3-mlx", "mlx-community--whisper-tiny.en-mlx"]
+
+
+@pytest.mark.asyncio
+async def test_transcribe_reprobes_empty_lane_on_404(monkeypatch):
+    # Fresh daemon after an mlx restart can carry an empty probed set — the
+    # handler must re-probe once before giving up on fallback.
+    from fusion_speech.ipc import methods as m
+    from fusion_speech.mlx_bridge import AudioBridgeError
+
+    daemon = SpeechDaemon(load_config())
+    daemon.audio_lane = {"stt": False, "stt_models": []}
+
+    calls = []
+
+    async def fake_transcribe_stream(config, audio_bytes, *, filename, language, model):
+        calls.append(model)
+        if model == "openai/whisper-tiny":
+            raise AudioBridgeError("transcribe failed: model not found", status=404)
+        return {"text": "hi", "model": model}
+
+    async def fake_probe(config):
+        return {"stt": True, "stt_models": ["mlx-community--whisper-tiny.en-mlx-q4"]}
+
+    monkeypatch.setattr(m, "transcribe_stream", fake_transcribe_stream)
+    monkeypatch.setattr("fusion_speech.mlx_bridge.probe_mlx_audio_lane", fake_probe)
+    import base64 as b64
+
+    result = await m.handle_transcribe({"audio": b64.b64encode(b"x").decode(), "language": "en"}, daemon)
+    assert result["text"] == "hi"
+    assert calls == ["openai/whisper-tiny", "mlx-community--whisper-tiny.en-mlx-q4"]
+
+
+@pytest.mark.asyncio
+async def test_transcribe_explicit_model_no_fallback_on_404(monkeypatch):
+    from fusion_speech.ipc import methods as m
+    from fusion_speech.mlx_bridge import AudioBridgeError
+
+    daemon = SpeechDaemon(load_config())
+    daemon.audio_lane = {"stt": True, "stt_models": ["a", "b"]}
+
+    async def fake_transcribe_stream(config, audio_bytes, *, filename, language, model):
+        raise AudioBridgeError("transcribe failed: model not found", status=404)
+
+    monkeypatch.setattr(m, "transcribe_stream", fake_transcribe_stream)
+    import base64 as b64
+
+    with pytest.raises(AudioBridgeError):
+        await m.handle_transcribe({"audio": b64.b64encode(b"x").decode(), "model": "pinned"}, daemon)
