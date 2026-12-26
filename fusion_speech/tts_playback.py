@@ -3,10 +3,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 
 import numpy as np
 
+from fusion_speech.latency import LatencyRecorder
 from fusion_speech.mlx_bridge import _parse_wav_sample_rate, synthesize_stream
 
 logger = logging.getLogger(__name__)
@@ -31,6 +33,9 @@ class StreamingPlayer:
         self._synthesize = synthesize or synthesize_stream
         self._notifier = notifier
         self._stream_factory = stream_factory
+        # Playback clock: first audio frame written -> write loop ends
+        # (full-duplex Phase 0). JSONL opt-in via config.latency_log_dir.
+        self._latency = LatencyRecorder(log_dir=getattr(config, "latency_log_dir", "") or None)
         self._out_stream = None
         self._queue: asyncio.Queue | None = None
         self._fetch_task: asyncio.Task | None = None
@@ -125,6 +130,7 @@ class StreamingPlayer:
     async def _write_loop(self) -> None:
         assert self._queue is not None
         started = False
+        t0: float | None = None
         try:
             while True:
                 frame = await self._queue.get()
@@ -135,11 +141,14 @@ class StreamingPlayer:
                 if not started:
                     self._start_output()
                     started = True
+                    t0 = time.monotonic()
                     self._speaking = True
                     await self._notify({"event": "speech.tts", "state": "speaking"})
                 if self._out_stream is not None:
                     self._write_frame(frame)
         finally:
+            if t0 is not None:
+                self._latency.record("playback", time.monotonic() - t0)
             self._speaking = False
 
     def _start_output(self) -> None:

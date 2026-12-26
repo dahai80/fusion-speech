@@ -10,7 +10,13 @@ from typing import Any
 import httpx
 from fusion_core.mlx_client import FusionMLXClient
 
+from fusion_speech.latency import LatencyRecorder
+
 logger = logging.getLogger(__name__)
+
+# Transport clock for the bridge's own HTTP round trips (incl. retry backoff).
+# Metrics-only by default; tests monkeypatch this to capture observations.
+_latency = LatencyRecorder(log_dir=None)
 
 # FusionMLXClient.base_url already includes the /v1 prefix, so audio paths are
 # relative to it (NOT /v1/audio/...). See fusion_core.config.default_mlx_base_url.
@@ -160,7 +166,8 @@ async def transcribe_stream(
                 raise AudioBridgeError(f"transcribe failed: {msg}", status=r.status_code)
             return r
 
-        resp = await _with_retry("transcribe", _post)
+        with _latency.span("transport"):
+            resp = await _with_retry("transcribe", _post)
         # E3: a 200 with a non-JSON / malformed body is a silent failure —
         # resp.json() raises a bare JSONDecodeError with no status context.
         # Wrap so the client sees an explicit AudioBridgeError carrying status.

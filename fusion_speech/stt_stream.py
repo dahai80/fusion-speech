@@ -11,6 +11,7 @@ from io import BytesIO
 import numpy as np
 
 from fusion_speech.audio_source import AudioSource
+from fusion_speech.latency import LatencyRecorder
 from fusion_speech.metrics import metrics
 from fusion_speech.ring_buffer import RingBuffer
 from fusion_speech.vad import SileroVadEngine, VadSegment
@@ -80,6 +81,9 @@ class StreamingListener:
         # with a warning (backpressure).
         self._inflight = 0
         self._max_inflight = 4
+        # Pipeline latency clocks (full-duplex Phase 0). JSONL is opt-in via
+        # config.latency_log_dir; the Prometheus histogram is always on.
+        self._latency = LatencyRecorder(log_dir=getattr(config, "latency_log_dir", "") or None)
 
     @property
     def active(self) -> bool:
@@ -228,6 +232,7 @@ class StreamingListener:
             )
             return
         wav_bytes = pcm_to_wav(pcm, self.config.sample_rate)
+        self._latency.record("observation", segment.samples / self.config.sample_rate)
         await self._notify(
             {
                 "event": "speech.asr",
@@ -239,12 +244,13 @@ class StreamingListener:
         metrics.asr_segments_total.inc()
         t0 = time.monotonic()
         try:
-            result = await self._transcribe(
-                self.config,
-                wav_bytes,
-                filename=f"seg-{seq}.wav",
-                language=self.config.language,
-            )
+            with self._latency.span("inference"):
+                result = await self._transcribe(
+                    self.config,
+                    wav_bytes,
+                    filename=f"seg-{seq}.wav",
+                    language=self.config.language,
+                )
         except Exception as e:
             metrics.asr_transcribe_seconds.observe(time.monotonic() - t0)
             logger.exception("segment %d transcribe failed", seq)
@@ -273,7 +279,8 @@ class StreamingListener:
         for key in ("engine", "words", "dialect", "dialect_detected"):
             if result.get(key) is not None:
                 final[key] = result[key]
-        await self._notify(final)
+        with self._latency.span("dispatch"):
+            await self._notify(final)
 
     def _collect_pcm(self, segment: VadSegment) -> np.ndarray:
         # Slice from the drain-mirrored _capture (onset marked by _on_open),
