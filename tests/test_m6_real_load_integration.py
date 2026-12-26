@@ -60,15 +60,16 @@ async def test_step1_ping_status(rpc: UdsJsonRpcClient):
 
 async def test_step2_transcribe_real_stt(rpc: UdsJsonRpcClient, wav_b64: str):
     # Step 2: real STT over fusion-mlx against the bundled English fixture.
-    # Known upstream blocker: fusion-mlx issue #668 — mlx-audio Whisper
-    # non_speech_tokens IndexError makes /v1/audio/transcriptions return 500
-    # for every model. Skip (not xfail) so the gate is green upstream-side and
-    # turns into a real assertion the moment #668 lands a fix.
+    # Known upstream blocker: fusion-mlx issue #2100 — mlx-audio Whisper
+    # decoding crashes with "Cannot max reduce over axis 1 with size 0" on
+    # English-only tokenizers (timestamp_begin == 0), so /v1/audio/transcriptions
+    # returns 500 for every request. Skip (not xfail) so the gate is green
+    # upstream-side and turns into a real assertion the moment #2100 lands a fix.
     resp = await rpc.call("speech.transcribe", {"audio": wav_b64, "language": "en"})
     if "error" in resp:
         msg = str(resp["error"].get("message", ""))
         if "500" in msg or "Internal server error" in msg:
-            pytest.skip("upstream fusion-mlx STT 500 (issue #668 mlx-audio IndexError)")
+            pytest.skip("upstream fusion-mlx STT 500 (issue #2100 empty text-token slice, timestamp_begin == 0)")
         raise AssertionError(f"speech.transcribe returned error: {resp['error']}")
     result = resp.get("result", {})
     text = (result.get("text") or "").strip()
