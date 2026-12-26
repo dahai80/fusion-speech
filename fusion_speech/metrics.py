@@ -167,6 +167,11 @@ class MetricsRegistry:
         self.cloud_errors_total = _Counter(
             "cloud_errors_total", "Total cloud engine request failures.", ("engine", "kind", "reason")
         )
+        # Pipeline latency clocks (full-duplex Phase 0). `stage` labels the
+        # named clock: observation / transport / inference / dispatch / playback.
+        self.pipeline_stage_seconds = _Histogram(
+            "pipeline_stage_seconds", "Pipeline stage latency in seconds.", ("stage",)
+        )
 
     def uptime_seconds(self) -> float:
         return time.time() - self.start_time
@@ -247,6 +252,7 @@ def render_prometheus() -> str:
     emit_counter(reg.tts_queue_overflow_total)
     emit_counter(reg.cloud_requests_total)
     emit_counter(reg.cloud_errors_total)
+    emit_histogram(reg.pipeline_stage_seconds)
     lines.append("# HELP uptime_seconds Daemon uptime in seconds.")
     lines.append("# TYPE uptime_seconds gauge")
     lines.append(f"uptime_seconds {reg.uptime_seconds()}")
