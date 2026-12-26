@@ -5,7 +5,7 @@ import logging
 import time
 
 from fusion_speech.metrics import metrics
-from fusion_speech.mlx_bridge import _build_client, synthesize_full, transcribe_stream
+from fusion_speech.mlx_bridge import AudioBridgeError, _build_client, synthesize_full, transcribe_stream
 
 logger = logging.getLogger(__name__)
 
@@ -62,17 +62,44 @@ async def handle_transcribe(params: dict, daemon) -> dict:
     if engine != "local":
         logger.info("speech.transcribe bytes=%d engine=%s", len(audio_bytes), engine)
         return await _cloud_transcribe(daemon, engine, audio_bytes, language)
-    model = params.get("model", "") or _resolve_stt_model(daemon)
+    explicit_model = params.get("model", "")
+    model = explicit_model or _resolve_stt_model(daemon)
     filename = params.get("filename", "audio.wav")
     logger.info("speech.transcribe bytes=%d engine=%s model=%s", len(audio_bytes), engine, model)
-    result = await transcribe_stream(
-        daemon.config,
-        audio_bytes,
-        filename=filename,
-        language=language,
-        model=model,
-    )
-    return result
+    try:
+        result = await transcribe_stream(
+            daemon.config,
+            audio_bytes,
+            filename=filename,
+            language=language,
+            model=model,
+        )
+        return result
+    except AudioBridgeError as e:
+        # fusion-mlx registry can list models whose weights were never cached
+        # (404). When the caller did not pin a model, fall back to the next
+        # probed STT candidate instead of failing the whole call.
+        if e.status != 404 or explicit_model:
+            raise
+        candidates = [m for m in (daemon.audio_lane.get("stt_models") or []) if m != model]
+        if not candidates:
+            # Lane probe may have run before fusion-mlx finished listing models
+            # (fresh daemon after an mlx restart) — refresh once, then retry.
+            from fusion_speech.mlx_bridge import probe_mlx_audio_lane
+
+            logger.info("speech.transcribe: stt_models empty, re-probing audio lane")
+            daemon.audio_lane = await probe_mlx_audio_lane(daemon.config)
+            candidates = [m for m in (daemon.audio_lane.get("stt_models") or []) if m != model]
+        if not candidates:
+            raise
+        logger.warning("speech.transcribe: stt model %r 404 (weights not cached), retrying with %r", model, candidates[0])
+        return await transcribe_stream(
+            daemon.config,
+            audio_bytes,
+            filename=filename,
+            language=language,
+            model=candidates[0],
+        )
 
 
 async def _cloud_transcribe(daemon, engine: str, audio_bytes: bytes, language: str) -> dict:

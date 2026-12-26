@@ -14,6 +14,11 @@ SOCK_DIR="${FUSION_SOCKET_DIR:-$HOME/.fusion-speech/run}"
 SOCK_PATH="$SOCK_DIR/fusion-speech.sock"
 DEFAULT_PORT="${FUSION_SPEECH_PORT:-11465}"
 export FUSION_SPEECH_PORT="$DEFAULT_PORT"
+# macOS system proxies (scutil, e.g. Clash on :7897) get picked up by httpx via
+# urllib.getproxies() and route loopback traffic to fusion-mlx through the
+# proxy (502/timeouts). The daemon only ever talks to 127.0.0.1 — bypass.
+export NO_PROXY="${NO_PROXY:+$NO_PROXY,}127.0.0.1,localhost"
+export no_proxy="$NO_PROXY"
 mkdir -p "$SOCK_DIR" && chmod 700 "$SOCK_DIR" 2>/dev/null || true
 
 mkdir -p "$LOG_DIR"

@@ -13,6 +13,11 @@ import pytest
 logger = logging.getLogger(__name__)
 
 _ISOLATE_VARS = ("FUSION_SOCKET_DIR", "FUSION_SPEECH_LOG_DIR", "FUSION_SPEECH_PORT")
+# macOS system proxies (scutil, e.g. Clash on :7897) are picked up by httpx via
+# urllib.getproxies() even with a clean env — loopback probes to fusion-mlx
+# then die in the proxy (502/timeout). Force a loopback bypass for all tests.
+os.environ.setdefault("NO_PROXY", "127.0.0.1,localhost")
+os.environ.setdefault("no_proxy", "127.0.0.1,localhost")
 _MLX_URL = "http://127.0.0.1:11434"
 _SPEECH_HEALTH = "http://127.0.0.1:11465/health"
 _REAL_SOCK = os.path.expanduser("~/.fusion-speech/run/fusion-speech.sock")
