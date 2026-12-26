@@ -7,8 +7,8 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: engineer
 status: draft
-version: 0.1.9
-updated: 2026-11-26
+version: 0.1.10
+updated: 2026-12-26
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
@@ -23,6 +23,28 @@ milestone-by-milestone history (M1-M7, hardening passes) lives in README.md
 Keep-a-Changelog format.
 
 ## [Unreleased]
+
+## [0.1.10] - 2026-12-26
+
+### Added
+- Pipeline latency clocks (full-duplex Phase 0, PR #14): `LatencyRecorder`
+  with 5 stages (observation/transport/inference/dispatch/playback),
+  `pipeline_stage_seconds` histogram, per-session JSONL via
+  `FUSION_SPEECH_LATENCY_LOG_DIR` (opt-in, fail-soft).
+
+### Fixed
+- Loopback proxy bypass (PR #15): macOS system proxies (e.g. Clash on
+  :7897) hijacked httpx loopback traffic to fusion-mlx (502/timeout while
+  curl got 200) — `start.sh` and test conftest now force
+  `NO_PROXY=127.0.0.1,localhost` (workaround for dahai80/fusion-core#76).
+- `speech.transcribe` STT 404 fallback (PR #15): registry-listed models
+  with uncached weights no longer fail the call — retries the next probed
+  candidate, re-probing the audio lane once if the probed set is empty.
+  Explicit model params never fall back.
+
+### Known upstream blockers
+- Real-load gate step 2 (STT) skipped citing fusion-mlx #2100 (mlx-audio
+  empty text-token slice crash on English-only tokenizers).
 
 ## [0.1.9] - 2026-11-26
 
