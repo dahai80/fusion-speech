@@ -24,6 +24,15 @@ Keep-a-Changelog format.
 
 ## [Unreleased]
 
+### Added
+- Early-action gate (Phase 2 fast tier): `EarlyActionGate` judges interim
+  ASR partials for execution readiness (sentence-final tail, stability and
+  length thresholds; optional scorer seam for a future learned head) and
+  emits `speech.early_action` so the caller's planner can act before the
+  endpoint closes. Config-gated (`FUSION_SPEECH_EARLY_ACTION`,
+  `FUSION_SPEECH_EARLY_ACTION_MIN_CHARS`, `FUSION_SPEECH_EARLY_ACTION_MIN_STABILITY`,
+  default off); Prometheus `early_action_total`.
+
 ## [0.1.12] - 2026-12-27
 
 ### Added

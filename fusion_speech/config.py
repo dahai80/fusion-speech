@@ -40,6 +40,11 @@ DEFAULT_TTS_QUEUE_MAX = 8
 # fusion-mlx delegated endpoint is batch-only; a partial tick re-transcribes
 # the open segment's buffer, so it is opt-in).
 DEFAULT_ASR_INTERIM_MS = 0
+# Phase 2 fast/slow dual brain: deterministic early-action gate on interim
+# ASR partials (speech.early_action). Opt-in like adaptive endpointing.
+DEFAULT_EARLY_ACTION_ENABLED = False
+DEFAULT_EARLY_ACTION_MIN_CHARS = 8
+DEFAULT_EARLY_ACTION_MIN_STABILITY = 0.6
 # Issue #16 gap 3: nominal speaking rate used to estimate played_char_offset
 # from played_ms (the bridge cannot map PCM frames back to source chars).
 DEFAULT_TTS_CHARS_PER_SEC = 14.0
@@ -150,6 +155,21 @@ class SpeechConfig:
     asr_interim_ms: int = field(
         default_factory=lambda: _env_int("FUSION_SPEECH_ASR_INTERIM_MS", DEFAULT_ASR_INTERIM_MS)
     )
+    # Phase 2 fast tier: fire speech.early_action on an execution-ready
+    # interim partial (sentence-final tail, stable, long enough) so the
+    # caller's slow brain can start acting before the endpoint closes.
+    # Requires asr_interim_ms > 0 to have partials to judge at all.
+    early_action_enabled: bool = field(
+        default_factory=lambda: _env_bool("FUSION_SPEECH_EARLY_ACTION", DEFAULT_EARLY_ACTION_ENABLED)
+    )
+    early_action_min_chars: int = field(
+        default_factory=lambda: _env_int("FUSION_SPEECH_EARLY_ACTION_MIN_CHARS", DEFAULT_EARLY_ACTION_MIN_CHARS)
+    )
+    early_action_min_stability: float = field(
+        default_factory=lambda: _env_float(
+            "FUSION_SPEECH_EARLY_ACTION_MIN_STABILITY", DEFAULT_EARLY_ACTION_MIN_STABILITY
+        )
+    )
     # FD-2: deterministic adaptive endpointing. The streaming listener
     # retunes the VAD close threshold per ASR partial tail: sentence-final
     # punctuation closes after endpointing_min_ms of silence, mid-thought
@@ -228,6 +248,10 @@ class SpeechConfig:
             raise ValueError(f"ws_max_frame_bytes must be > 0, got {self.ws_max_frame_bytes}")
         if self.asr_interim_ms < 0:
             raise ValueError(f"asr_interim_ms must be >= 0, got {self.asr_interim_ms}")
+        if self.early_action_min_chars < 0:
+            raise ValueError(f"early_action_min_chars must be >= 0, got {self.early_action_min_chars}")
+        if not 0 <= self.early_action_min_stability <= 1:
+            raise ValueError(f"early_action_min_stability must be in [0, 1], got {self.early_action_min_stability}")
         if self.endpointing_min_ms < 0 or self.endpointing_max_ms < self.endpointing_min_ms:
             raise ValueError(f"endpointing bounds invalid: min={self.endpointing_min_ms} max={self.endpointing_max_ms}")
         if self.tts_chars_per_sec <= 0:
