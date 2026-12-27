@@ -7,8 +7,8 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: engineer
 status: draft
-version: 0.1.11
-updated: 2026-12-26
+version: 0.1.12
+updated: 2026-12-27
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
@@ -23,6 +23,27 @@ milestone-by-milestone history (M1-M7, hardening passes) lives in README.md
 Keep-a-Changelog format.
 
 ## [Unreleased]
+
+## [0.1.12] - 2026-12-27
+
+### Added
+- TTS sentence prefetch (FD-1, PR #18): `SpeakPrefetcher` collects the next
+  queued sentence's synthesis chunks during current playback — sentence
+  boundaries no longer pay first-chunk synthesis latency. Prefetch is
+  dropped on every queue-clear path (barge-in, tts_cancel, session stop);
+  oversized/failed prefetches fall back to live synthesis.
+- Adaptive ASR endpointing (FD-2, PR #19): `AdaptiveEndpointer` maps the
+  partial-text tail to a suggested VAD silence threshold (sentence-final
+  punctuation -> min, trailing commas/conjunctions EN word-level + CJK
+  char/pair-level -> max, neutral -> base). Applied per interim partial via
+  `SileroVadEngine.set_min_silence_ms()`; config-gated
+  (`FUSION_SPEECH_ADAPTIVE_ENDPOINTING`, default on) with
+  `endpointing_min_ms`/`endpointing_max_ms` knobs.
+
+### Verified
+- Real-load gate 6/6 green for the first time (2026-12-27): STT step now
+  passes — fusion-mlx #2100 fixed upstream + local whisper snapshot
+  processor-config repair. Suite: 271 passed, 7 skipped.
 
 ## [0.1.11] - 2026-12-26
 

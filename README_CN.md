@@ -7,7 +7,7 @@ doc_type: readme
 title: { zh: "fusion-speech 中文说明", en: "fusion-speech (Chinese)" }
 audience: engineer
 status: draft
-version: 0.1.11
+version: 0.1.12
 updated: 2026-12-26
 owner: "@dahai"
 source_of_truth:
@@ -463,5 +463,10 @@ FATAL/LOGIC/ARCH/PERF/MAINT）已全修。无公开契约改动；本轮收紧�
   epoch 标记（`speech.speak`/`speech.stop_tts`/`speech.start_listening` 接受
   u64 `epoch_id` 并在 ASR/TTS 事件回显，取消按 epoch 定界）；已播放偏移对账
   （`stop_tts` 返回 `{played_ms, played_char_offset}`）。
+
+- **0.1.12** — 全双工 Phase 2（PR #18/#19）：TTS 逐句预取（`SpeakPrefetcher`，
+  播报当前句时预合成下一句）与自适应 ASR 断句（`AdaptiveEndpointer`，按
+  partial 文本尾部动态调整 VAD 静音阈值；`FUSION_SPEECH_ADAPTIVE_ENDPOINTING`，
+  默认开）。real-load 门禁首次 6/6 全绿（fusion-mlx #2100 上游修复解除 STT 阻塞）。
 
 License: Apache-2.0.

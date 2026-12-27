@@ -353,7 +353,7 @@ Unit + adversarial gate suite run offline (no model load, no live daemon):
 ```bash
 cd ~/fusion && source .venv/bin/activate
 cd fusion-speech
-FUSION_MLX_API_KEY=<key> pytest tests/ -q              # 252 passed, 8 skipped
+FUSION_MLX_API_KEY=<key> pytest tests/ -q              # 271 passed, 7 skipped
 ruff check fusion_speech tests                         # clean
 ```
 
@@ -622,5 +622,10 @@ Verified: 147 tests green (`tests/test_wave5.py`, `tests/test_config_validation.
   ASR hypotheses (`speech.asr_partial`, opt-in `FUSION_SPEECH_ASR_INTERIM_MS`),
   epoch tagging with epoch-scoped cancellation, played-offset reconciliation
   (`played_ms` / `played_char_offset` on stop_tts).
+- **0.1.12** — full-duplex Phase 2 (PRs #18/#19): TTS sentence prefetch
+  (`SpeakPrefetcher` — next sentence synthesizes during playback) and adaptive
+  ASR endpointing (`AdaptiveEndpointer` — partial-text tail retunes the VAD
+  silence threshold; `FUSION_SPEECH_ADAPTIVE_ENDPOINTING`, default on).
+  Real-load gate 6/6 green (first time; STT unblocked by fusion-mlx #2100 fix).
 
 License: Apache-2.0.
