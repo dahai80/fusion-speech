@@ -169,6 +169,12 @@ notification frames (`listening` → `speaking` → `transcribing` → `final`, 
 (`{text, stability, part_seq, ts_ms, epoch_id?}`) while the user speaks —
 opt-in via `FUSION_SPEECH_ASR_INTERIM_MS` (0 = off; the mlx delegated
 endpoint is batch-only, so each partial re-transcribes the open segment).
+The Phase 2 early-action gate (`EarlyActionGate`) watches those partials and
+emits `speech.early_action` (`{text, stability, part_seq, epoch_id?, ts}`) the
+moment a partial is execution-ready — sentence-final tail, stable, long
+enough — so the caller's planner can start acting before the endpoint closes.
+Opt-in via `FUSION_SPEECH_EARLY_ACTION` (default off); the optional scorer
+seam accepts a learned readiness head later without protocol changes.
 An `epoch_id` supplied to `speech.start_listening` / `speech.speak` /
 `speech.stop_tts` is echoed on ASR/TTS events and scopes cancellation.
 M3 adds `speech.wake` notifications on the same socket (then
@@ -627,5 +633,9 @@ Verified: 147 tests green (`tests/test_wave5.py`, `tests/test_config_validation.
   ASR endpointing (`AdaptiveEndpointer` — partial-text tail retunes the VAD
   silence threshold; `FUSION_SPEECH_ADAPTIVE_ENDPOINTING`, default on).
   Real-load gate 6/6 green (first time; STT unblocked by fusion-mlx #2100 fix).
+- **0.1.13** — full-duplex Phase 2 fast tier: deterministic early-action gate
+  on interim ASR partials (`speech.early_action`, opt-in
+  `FUSION_SPEECH_EARLY_ACTION`, default off) with a scorer seam for a future
+  learned readiness head; Prometheus `early_action_total`.
 
 License: Apache-2.0.

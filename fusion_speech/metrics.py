@@ -155,6 +155,9 @@ class MetricsRegistry:
         self.barge_in_total = _Counter(
             "barge_in_total", "Total barge-in interruptions (VAD onset during TTS playback)."
         )
+        self.early_action_total = _Counter(
+            "early_action_total", "Total speech.early_action events fired from interim ASR partials."
+        )
         self.tts_queue_overflow_total = _Counter(
             "tts_queue_overflow_total", "Total speak frames dropped from a full per-session TTS queue (issue #3)."
         )
@@ -249,6 +252,7 @@ def render_prometheus() -> str:
     emit_gauge(reg.speaking)
     emit_gauge(reg.sessions)
     emit_counter(reg.barge_in_total)
+    emit_counter(reg.early_action_total)
     emit_counter(reg.tts_queue_overflow_total)
     emit_counter(reg.cloud_requests_total)
     emit_counter(reg.cloud_errors_total)

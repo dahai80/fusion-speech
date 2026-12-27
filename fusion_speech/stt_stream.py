@@ -106,6 +106,22 @@ class StreamingListener:
                 self._endpointer.min_ms,
                 self._endpointer.max_ms,
             )
+        # Phase 2 fast tier: deterministic early-action gate on interim
+        # partials (speech.early_action). Off by default; needs
+        # asr_interim_ms > 0 upstream to have partials to judge.
+        self._early_gate = None
+        if getattr(config, "early_action_enabled", False):
+            from fusion_speech.early_action import EarlyActionGate
+
+            self._early_gate = EarlyActionGate(
+                min_chars=int(getattr(config, "early_action_min_chars", 8)),
+                min_stability=float(getattr(config, "early_action_min_stability", 0.6)),
+            )
+            logger.info(
+                "early action gate on: min_chars=%d min_stability=%.2f",
+                self._early_gate.min_chars,
+                self._early_gate.min_stability,
+            )
         # Pipeline latency clocks (full-duplex Phase 0). JSONL is opt-in via
         # config.latency_log_dir; the Prometheus histogram is always on.
         self._latency = LatencyRecorder(log_dir=getattr(config, "latency_log_dir", "") or None)
@@ -259,6 +275,7 @@ class StreamingListener:
                     stability = min(1.0, len(prev) / max(1, len(text)))
                 self._last_partial = text
                 self._apply_endpointing(text)
+                await self._apply_early_action(text, stability, self._interim_seq + 1)
                 self._interim_seq += 1
                 await self._notify(
                     {
@@ -273,6 +290,31 @@ class StreamingListener:
                 )
         except asyncio.CancelledError:
             raise
+
+    async def _apply_early_action(self, text: str, stability: float, part_seq: int) -> None:
+        # Judge the fresh partial for execution readiness; a fired gate emits
+        # speech.early_action alongside the interim partial stream. Fail-soft:
+        # a gate bug must never take the interim loop down.
+        if getattr(self, "_early_gate", None) is None:
+            return
+        try:
+            event = self._early_gate.feed(
+                {
+                    "text": text,
+                    "stability": stability,
+                    "part_seq": part_seq,
+                    "epoch_id": self._epoch_id,
+                }
+            )
+        except Exception:
+            logger.exception("early action gate feed failed")
+            return
+        if event is None:
+            return
+        from fusion_speech.metrics import metrics
+
+        metrics.early_action_total.inc()
+        await self._notify(event)
 
     def _apply_endpointing(self, text: str) -> None:
         # Called per interim partial. No-op when the feature is off (config
