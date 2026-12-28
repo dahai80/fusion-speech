@@ -57,19 +57,26 @@ class AdaptiveEndpointer:
             self.max_ms = max(self.max_ms, self.base_ms)
 
     def suggest_ms(self, partial_text: str) -> int:
+        return self.classify(partial_text)[1]
+
+    def classify(self, partial_text: str) -> tuple[str, int]:
+        # FD-2b-1 evidence instrumentation: expose the tail class alongside
+        # the decision so rollout logs can split premature cuts into
+        # tail-blind (fixable by semantics) vs tail-said-complete (not
+        # fixable by semantics — different problem).
         text = (partial_text or "").strip()
         if not text:
-            return self.base_ms
+            return "empty", self.base_ms
         tail = text[-1]
         if tail in _SENTENCE_FINAL:
-            return self.min_ms
+            return "sentence_final", self.min_ms
         if tail in _CONTINUATION_PUNCT:
-            return self.max_ms
+            return "continuation_punct", self.max_ms
         # CJK has no spaces: a conjunction is a trailing char/char-pair, not a
         # whitespace-delimited word. Latin: check the last word whole.
         if text[-1] in _CONJUNCTIONS or text[-2:] in _CONJUNCTIONS:
-            return self.max_ms
+            return "conjunction", self.max_ms
         last_word = re.split(r"[\s]+", text)[-1].lower()
         if last_word in _CONJUNCTIONS:
-            return self.max_ms
-        return self.base_ms
+            return "conjunction", self.max_ms
+        return "bare", self.base_ms
