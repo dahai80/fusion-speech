@@ -104,3 +104,21 @@ class TestAdaptiveEndpointer:
         listener.config = _Cfg()
         listener._apply_endpointing("hello.")
         assert listener.vad.calls == []
+
+
+class TestClassify:
+    # FD-2b-1 evidence instrumentation: per-decision tail class must be
+    # observable so rollout logs can split premature cuts into
+    # tail-blind (fixable by semantics) vs tail-said-complete (not fixable).
+    def test_classify_returns_class_and_ms(self):
+        ep = AdaptiveEndpointer(base_ms=600, min_ms=250, max_ms=900)
+        assert ep.classify("") == ("empty", 600)
+        assert ep.classify("done.") == ("sentence_final", 250)
+        assert ep.classify("first,") == ("continuation_punct", 900)
+        assert ep.classify("and then") == ("conjunction", 900)
+        assert ep.classify("hello") == ("bare", 600)
+
+    def test_suggest_ms_matches_classify(self):
+        ep = AdaptiveEndpointer(base_ms=600, min_ms=250, max_ms=900)
+        for text in ("", "done.", "first,", "and then", "hello"):
+            assert ep.suggest_ms(text) == ep.classify(text)[1]

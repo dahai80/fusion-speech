@@ -218,6 +218,19 @@ class StreamingListener:
         self._segment_open = True
         self._interim_seq = 0
         self._last_partial = ""
+        # FD-2b-1 evidence: a reopen within 2s of the previous endpoint is a
+        # possible premature cut; the tail class of the cut partial says
+        # whether the deterministic tail could have seen it coming.
+        close_ts = getattr(self, "_endpoint_close_ts", None)
+        if close_ts is not None:
+            within = time.monotonic() - close_ts
+            if within < 2.0:
+                metrics.endpoint_reopen_total.inc()
+                logger.info(
+                    "endpoint reopen %.2fs after close (possible premature cut) tail_class=%s",
+                    within,
+                    getattr(self, "_last_endpoint_class", None),
+                )
         if self._loop is not None and self._notifier is not None:
             asyncio.run_coroutine_threadsafe(
                 self._notify({"event": "speech.asr", "state": "speaking", "seq": 0, **self._epoch()}),
@@ -321,7 +334,17 @@ class StreamingListener:
         # rollback keeps the fixed min_silence_ms threshold).
         if getattr(self, "_endpointer", None) is None:
             return
-        ms = self._endpointer.suggest_ms(text)
+        tail_class, ms = self._endpointer.classify(text)
+        # FD-2b-1 evidence: log decisions only on change (a partial stream
+        # re-fires per token; per-token logs would flood the daemon log).
+        if ms != getattr(self, "_last_endpoint_ms", None):
+            logger.info(
+                "endpoint decision: tail_class=%s ms=%d",
+                tail_class,
+                ms,
+            )
+            self._last_endpoint_ms = ms
+            self._last_endpoint_class = tail_class
         with contextlib.suppress(Exception):
             self.vad.set_min_silence_ms(ms)
 
@@ -338,6 +361,9 @@ class StreamingListener:
     def _on_close(self, segment: VadSegment) -> None:
         # Called on the drain task (asyncio thread) — safe to schedule directly.
         # May also be reached from flush() (still loop thread). R4: cap creation.
+        # FD-2b-1 evidence: remember when the endpoint fired so a fast reopen
+        # on the next segment can be scored as a possible premature cut.
+        self._endpoint_close_ts = time.monotonic()
         if self._loop is None:
             return
         self._segment_open = False
