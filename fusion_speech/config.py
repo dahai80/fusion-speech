@@ -84,6 +84,23 @@ def _data_dir() -> Path:
     return _core_config.service_data_dir("speech", default=Path.home() / ".fusion-speech")
 
 
+def _resolve_mlx_base_url() -> str:
+    # Gateway-first resolution (inference routing iron rule). Direct
+    # fusion-mlx URLs via FUSION_MLX_URL are a dev-only override and log a
+    # warning so the bypass is visible in logs.
+    direct = os.environ.get("FUSION_MLX_URL", "")
+    if direct:
+        logger.warning(
+            "FUSION_MLX_URL=%s set: direct fusion-mlx connection bypasses "
+            "fusion-gateway (:11432) — inference routing iron rule violation, "
+            "dev use only",
+            direct,
+        )
+        return _core_config.default_mlx_base_url()
+    base = _core_config.gateway_base_url().rstrip("/")
+    return f"{base}/v1"
+
+
 @dataclass
 class SpeechConfig:
     port: int = field(default_factory=lambda: _core_config.service_port("speech", default=DEFAULT_PORT))
@@ -94,7 +111,11 @@ class SpeechConfig:
     tts_model: str = field(default_factory=lambda: _env_str("FUSION_SPEECH_TTS_MODEL", DEFAULT_TTS_MODEL))
     tts_voice: str = field(default_factory=lambda: _env_str("FUSION_SPEECH_TTS_VOICE", DEFAULT_TTS_VOICE))
     language: str = field(default_factory=lambda: _env_str("FUSION_SPEECH_LANGUAGE", DEFAULT_LANGUAGE))
-    mlx_base_url: str = field(default_factory=lambda: _core_config.default_mlx_base_url())
+    # Inference routing iron rule: all inference traffic goes through
+    # fusion-gateway (:11432), never straight to fusion-mlx (:11434).
+    # FUSION_MLX_URL remains as an explicit direct-connect dev override, with
+    # a warning (fusion-core#80 flips the fusion-core default the same way).
+    mlx_base_url: str = field(default_factory=lambda: _resolve_mlx_base_url())
     # Issue #6: single-point key resolution (fusion-core#31). client_key honors
     # the canonical client credential with the deprecated mlx-era names as
     # alias chain; dev missing key = "" + warning, prod profile = RuntimeError.
