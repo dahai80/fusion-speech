@@ -11,6 +11,10 @@ import numpy as np
 from fusion_speech.latency import LatencyRecorder
 from fusion_speech.mlx_bridge import _parse_wav_sample_rate, synthesize_stream
 
+# Barge-in budget: max in-flight blocking output write, in seconds. Fetch
+# slices queued audio to this granularity so cancel waits at most one slice.
+_WRITE_SLICE_S = 0.04
+
 logger = logging.getLogger(__name__)
 
 _WAV_HEADER_LEN = 44
@@ -81,19 +85,24 @@ class StreamingPlayer:
         self._fetch_task = asyncio.create_task(self._fetch_loop(text, voice, model))
         self._write_task = asyncio.create_task(self._write_loop())
         try:
-            await asyncio.gather(self._fetch_task, self._write_task)
-        except Exception as e:
-            logger.warning("speak failed: %s", e)
+            # return_exceptions: cancel() kills the fetch task, which surfaces
+            # as CancelledError here — that is the prompt-cancel path, not an
+            # error. Only a real exception (transport/decode/write) is raised
+            # to the error branch.
+            results = await asyncio.gather(self._fetch_task, self._write_task, return_exceptions=True)
+        finally:
+            self._close_stream()
+            self._active = False
+        err = next((r for r in results
+                    if isinstance(r, BaseException) and not isinstance(r, asyncio.CancelledError)), None)
+        if err is not None:
+            logger.warning("speak failed: %s", err)
             self._cancelled = True
             for task in (self._fetch_task, self._write_task):
                 if task is not None and not task.done():
                     task.cancel()
-            await asyncio.gather(self._fetch_task, self._write_task, return_exceptions=True)
-            await self._notify({"event": "speech.tts", "state": "error", "error": str(e)})
-            return {"played": False, "error": str(e)}
-        finally:
-            self._close_stream()
-            self._active = False
+            await self._notify({"event": "speech.tts", "state": "error", "error": str(err)})
+            return {"played": False, "error": str(err)}
         if self._cancelled:
             await self._notify({"event": "speech.tts", "state": "cancelled", **self._epoch()})
             result = {"played": False, "cancelled": True, **self.played_offset()}
@@ -132,7 +141,12 @@ class StreamingPlayer:
                 pcm = np.frombuffer(data, dtype=np.int16).astype(np.float32) / 32768.0
                 if self._sample_rate and self._sample_rate != self.config.sample_rate:
                     pcm = _resample(pcm, self._sample_rate, self.config.sample_rate)
-                await self._queue.put(pcm)
+                # Slice to <=40ms sub-frames: a whole streaming_interval handed
+                # to the blocking output write in one call would stall cancel
+                # for the frame duration (and block the event loop with it).
+                slice_n = max(1, int(self.config.sample_rate * _WRITE_SLICE_S))
+                for i in range(0, pcm.size, slice_n):
+                    await self._queue.put(pcm[i:i + slice_n])
             self._queue.put_nowait(None)
         except Exception:
             with contextlib.suppress(asyncio.QueueFull):
@@ -157,7 +171,12 @@ class StreamingPlayer:
                     self._speaking = True
                     await self._notify({"event": "speech.tts", "state": "speaking", **self._epoch()})
                 if self._out_stream is not None:
-                    self._write_frame(frame)
+                    # Blocking sounddevice write must not stall the event loop
+                    # (WS keepalive, cancel handling) — run it off-loop. Frames
+                    # are pre-sliced to <=40ms so a cancel waits at most one
+                    # slice for the in-flight write.
+                    await asyncio.get_running_loop().run_in_executor(
+                        None, self._write_frame, frame)
                     # Issue #16 gap 3: count frames actually handed to the
                     # output stream so a cancel can report played playback time.
                     self._played_frames += frame.size
@@ -222,6 +241,11 @@ class StreamingPlayer:
         if self._queue is not None:
             with contextlib.suppress(asyncio.QueueFull):
                 self._queue.put_nowait(None)
+        # Barge-in budget: the fetch task must die NOW, not when the next TTS
+        # HTTP chunk lands (~1s later on Kokoro). The sentinel above unblocks
+        # the writer; this unblocks gather.
+        if self._fetch_task is not None and not self._fetch_task.done():
+            self._fetch_task.cancel()
         logger.info("tts cancel requested")
         return {"stopped": True, **self.played_offset(), **self._epoch()}
 

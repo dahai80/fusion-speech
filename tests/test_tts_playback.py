@@ -252,6 +252,59 @@ MLX_UP = _mlx_reachable()
 
 
 @pytest.mark.asyncio
+async def test_cancel_is_prompt_with_slow_tts_chunks():
+    # Phase 1 barge-in gate: cancel() must not wait for the next TTS HTTP
+    # chunk. cancel() kills the fetch task; the writer drains the queue
+    # immediately, so speak() settles without the ~chunk-gap stall.
+    big = np.zeros(16000, dtype=np.float32)
+
+    async def synth(cfg, text, *, voice="", model="", stream=True, streaming_interval=None):
+        yield _wav_header(16000, big.size * 60)
+        yield (big * 32767).astype(np.int16).tobytes()
+        for _ in range(30):
+            await asyncio.sleep(2.0)
+            yield (big * 32767).astype(np.int16).tobytes()
+
+    player = _make_player(synth)
+    task = asyncio.create_task(player.speak("hi"))
+    await asyncio.sleep(0.15)
+    t0 = asyncio.get_running_loop().time()
+    res = await player.cancel()
+    speak_res = await asyncio.wait_for(task, timeout=2.0)
+    dt_ms = (asyncio.get_running_loop().time() - t0) * 1000
+    assert res["stopped"] is True
+    assert speak_res["played"] is False
+    assert speak_res["cancelled"] is True
+    assert dt_ms < 500, f"cancel took {dt_ms:.0f}ms, budget 500ms"
+    assert player.active is False
+
+
+@pytest.mark.asyncio
+async def test_fetch_splits_frames_to_cancel_granularity():
+    # A whole streaming_interval of audio handed to the blocking output write
+    # in one call stalls cancel for the frame duration (and the event loop).
+    # The fetch loop must slice frames to <=40ms before queueing.
+    rate = 16000
+    one_second = (np.ones(rate, dtype=np.int16) * 1000).tobytes()
+
+    async def synth(cfg, text, *, voice="", model="", stream=True, streaming_interval=None):
+        yield _wav_header(rate, rate * 2)
+        yield one_second
+
+    captured = {}
+    player = _make_player(synth, captured=captured)
+    task = asyncio.create_task(player.speak("hi"))
+    await asyncio.sleep(0.3)
+    await player.cancel()
+    await asyncio.wait_for(task, timeout=2.0)
+    written = captured["stream"].written
+    assert written, "no audio written"
+    max_samples = int(0.04 * rate)
+    for w in written:
+        assert w.size <= max_samples, f"write frame {w.size} samples > {max_samples}"
+
+
+@pytest.mark.asyncio
 @pytest.mark.skipif(not MLX_UP, reason="fusion-mlx not running on 11434")
 async def test_real_tts_loads_and_streams():
     # Real-load gate (project rule: really load the model). Uses the real
