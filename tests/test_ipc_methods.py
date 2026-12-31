@@ -25,7 +25,7 @@ async def test_status_returns_lane_and_models():
     dispatcher = JsonRpcDispatcher(build_methods(daemon))
     resp = await dispatcher.dispatch({"jsonrpc": "2.0", "id": 2, "method": "speech.status"})
     result = resp["result"]
-    assert result["stt_model"] == "mlx-community--whisper-tiny.en-mlx"
+    assert result["stt_model"] == "mlx-community--whisper-small-mlx"
     assert result["tts_model"] == "kokoro"
     assert result["port"] == daemon.port
     assert "mlx_audio_lane" in result
@@ -150,17 +150,19 @@ async def test_transcribe_reprobes_empty_lane_on_404(monkeypatch):
 
     daemon = SpeechDaemon(load_config())
     daemon.audio_lane = {"stt": False, "stt_models": []}
+    default_model = daemon.config.stt_model
+    fallback_model = "mlx-community--whisper-tiny.en-mlx-q4"
 
     calls = []
 
     async def fake_transcribe_stream(config, audio_bytes, *, filename, language, model):
         calls.append(model)
-        if model == "mlx-community--whisper-tiny.en-mlx":
+        if model == default_model:
             raise AudioBridgeError("transcribe failed: model not found", status=404)
         return {"text": "hi", "model": model}
 
     async def fake_probe(config):
-        return {"stt": True, "stt_models": ["mlx-community--whisper-tiny.en-mlx-q4"]}
+        return {"stt": True, "stt_models": [fallback_model]}
 
     monkeypatch.setattr(m, "transcribe_stream", fake_transcribe_stream)
     monkeypatch.setattr("fusion_speech.mlx_bridge.probe_mlx_audio_lane", fake_probe)
@@ -168,7 +170,7 @@ async def test_transcribe_reprobes_empty_lane_on_404(monkeypatch):
 
     result = await m.handle_transcribe({"audio": b64.b64encode(b"x").decode(), "language": "en"}, daemon)
     assert result["text"] == "hi"
-    assert calls == ["mlx-community--whisper-tiny.en-mlx", "mlx-community--whisper-tiny.en-mlx-q4"]
+    assert calls == [default_model, fallback_model]
 
 
 @pytest.mark.asyncio

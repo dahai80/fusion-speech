@@ -13,10 +13,13 @@ DEFAULT_PORT = 11465
 DEFAULT_SOCKET_NAME = "fusion-speech.sock"
 DEFAULT_SAMPLE_RATE = 16000
 DEFAULT_CHANNELS = 1
-DEFAULT_STT_MODEL = "mlx-community--whisper-tiny.en-mlx"
+# Multilingual whisper: tiny.en is English-only and emits empty text for
+# non-English speech (observed 2026-12-31, Chinese session text='').
+DEFAULT_STT_MODEL = "mlx-community--whisper-small-mlx"
 DEFAULT_TTS_MODEL = "kokoro"
 DEFAULT_TTS_VOICE = "af_heart"
-DEFAULT_LANGUAGE = "en"
+# Empty = omit the language form field, letting the STT model auto-detect.
+DEFAULT_LANGUAGE = ""
 VAD_SPEECH_THRESHOLD = 0.3
 CHUNK_MS = 300
 DEFAULT_WAKE_WORD = "hey_jarvis"
