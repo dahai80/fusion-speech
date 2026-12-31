@@ -95,6 +95,36 @@ async def test_transcribe_stream_posts_multipart_and_returns_text():
 
 
 @pytest.mark.asyncio
+async def test_transcribe_stream_omits_language_for_auto_detect():
+    # Empty config.language means "let the STT model auto-detect" — the
+    # multipart form must not carry a language field at all, otherwise the
+    # server forces a fixed language and multilingual speech degrades.
+    cfg = _config()
+    assert cfg.language == ""
+    assert cfg.stt_model == "mlx-community--whisper-small-mlx"
+
+    fake_resp = MagicMock()
+    fake_resp.status_code = 200
+    fake_resp.json.return_value = {"text": "今天下午三点开会", "language": "zh", "duration": 4.4}
+
+    fake_client = MagicMock()
+    fake_client.post = AsyncMock(return_value=fake_resp)
+    fake_client.aclose = AsyncMock()
+
+    fake_wrapper = MagicMock()
+    fake_wrapper.client = fake_client
+    fake_wrapper.close = AsyncMock()
+
+    with patch("fusion_speech.mlx_bridge._build_client", return_value=fake_wrapper):
+        result = await transcribe_stream(cfg, b"RIFF...pcm")
+
+    assert result["text"] == "今天下午三点开会"
+    args, kwargs = fake_client.post.call_args
+    assert kwargs["data"]["model"] == "mlx-community--whisper-small-mlx"
+    assert "language" not in kwargs["data"]
+
+
+@pytest.mark.asyncio
 async def test_transcribe_stream_raises_on_non_200():
     cfg = _config()
     fake_resp = MagicMock()
